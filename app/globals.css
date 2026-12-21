@@ -63,3 +63,11 @@ body {
 .wallet-adapter-dropdown {
   font-family: var(--font-sans) !important;
 }
+
+@media (max-width: 640px) {
+  .wallet-adapter-button {
+    height: 2rem !important;
+    padding: 0 0.65rem !important;
+    font-size: 0.65rem !important;
+  }
+}

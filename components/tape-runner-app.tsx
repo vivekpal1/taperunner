@@ -171,13 +171,13 @@ function AgentCard({ agent, hot }: { agent: ArenaState["agents"][number]; hot: b
       )}
     >
       <CardHeader>
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700">
             <AgentIcon id={agent.id} />
           </div>
-          <div>
-            <CardTitle className="font-sans text-sm font-semibold tracking-tight text-slate-900">{agent.name}</CardTitle>
-            <CardDescription className="text-xs text-slate-500">{agent.desk} · {agent.risk}</CardDescription>
+          <div className="min-w-0">
+            <CardTitle className="truncate font-sans text-sm font-semibold tracking-tight text-slate-900">{agent.name}</CardTitle>
+            <CardDescription className="truncate text-xs text-slate-500">{agent.desk} · {agent.risk}</CardDescription>
           </div>
         </div>
         <CardAction>
@@ -591,7 +591,7 @@ export default function TapeRunnerApp() {
             </div>
             <div>
               <div className="text-sm font-semibold tracking-tight text-slate-900">TapeRunner</div>
-              <div className="text-xs text-slate-500">MagicBlock flash trading arena</div>
+              <div className="hidden text-xs text-slate-500 sm:block">MagicBlock flash trading arena</div>
             </div>
           </div>
 
@@ -623,7 +623,7 @@ export default function TapeRunnerApp() {
         </div>
       </header>
 
-      <div className="grid gap-4 p-4 lg:grid-cols-[330px_minmax(0,1fr)_430px] lg:px-6">
+      <div className="grid gap-4 p-4 lg:grid-cols-[300px_minmax(0,1fr)] lg:px-6 min-[1500px]:grid-cols-[330px_minmax(0,1fr)_430px]">
         <section className="space-y-4">
           <PanelCard>
             <CardHeader>
@@ -712,14 +712,14 @@ export default function TapeRunnerApp() {
                 </div>
               </CardAction>
             </CardHeader>
-            <CardContent className="grid gap-4 border-t border-slate-100 pt-4 xl:grid-cols-3">
+            <CardContent className="grid gap-4 border-t border-slate-100 pt-4 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
               {arena.agents.map((agent) => (
                 <AgentCard key={agent.id} agent={agent} hot={arena.executions[0]?.agentId === agent.id && arena.tick - arena.executions[0].tick < 4} />
               ))}
             </CardContent>
           </PanelCard>
 
-          <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
+          <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(300px,1fr))]">
             <PanelCard>
               <CardHeader>
                 <div>
@@ -795,7 +795,7 @@ export default function TapeRunnerApp() {
           </div>
         </section>
 
-        <section className="space-y-4">
+        <section className="grid gap-4 lg:col-span-2 lg:grid-cols-2 min-[1500px]:col-span-1 min-[1500px]:grid-cols-1">
           <PanelCard>
             <CardHeader>
               <div>
@@ -855,7 +855,7 @@ export default function TapeRunnerApp() {
             </CardContent>
           </PanelCard>
 
-          <PanelCard>
+          <PanelCard className="lg:col-span-2 min-[1500px]:col-span-1">
             <CardHeader>
               <div>
                 <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Eye className="h-4 w-4 text-primary" /> Telemetry</CardTitle>
