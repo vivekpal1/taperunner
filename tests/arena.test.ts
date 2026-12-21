@@ -8,7 +8,12 @@ describe("arena engine", () => {
     let arena = createArena();
 
     for (let index = 0; index < 40; index += 1) {
-      arena = advanceArena(arena);
+      arena = advanceArena(arena, {
+        price: 170 + Math.sin(index / 5) * 0.8 + index * 0.01,
+        quantity: 1 + (index % 5) * 0.2,
+        at: 1_000 + index * 200,
+        takerBuy: index % 3 !== 0,
+      });
     }
 
     expect(arena.tick).toBe(40);

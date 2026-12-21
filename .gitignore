@@ -10,3 +10,5 @@ anchor-target
 test-ledger
 
 target/
+
+.keypair.json

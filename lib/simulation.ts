@@ -1,10 +1,14 @@
-import { clamp } from "@/lib/utils";
-
 export const ROUND_MS = 60_000;
-export const TICK_MS = 220;
 
 export type AgentId = "momentum" | "meanrev" | "chaos";
 export type PositionSide = "LONG" | "SHORT";
+
+export interface MarketTrade {
+  price: number;
+  quantity: number;
+  at: number;
+  takerBuy?: boolean;
+}
 
 export interface AgentDefinition {
   id: AgentId;
@@ -36,6 +40,8 @@ export interface PriceTick {
   price: number;
   change: number;
   volume: number;
+  at: number;
+  takerBuy?: boolean;
 }
 
 export interface Execution {
@@ -65,6 +71,7 @@ export interface ArenaState {
   elapsedMs: number;
   price: number;
   startPrice: number;
+  startedAt: number;
   priceHistory: PriceTick[];
   agents: AgentState[];
   executions: Execution[];
@@ -79,7 +86,7 @@ export const agentDefinitions: AgentDefinition[] = [
     desk: "Trend Desk",
     style: "Breakout continuation with tight invalidation",
     leverage: 4,
-    color: "#10b981",
+    color: "#2f6f58",
     risk: "SYSTEMATIC",
   },
   {
@@ -88,16 +95,16 @@ export const agentDefinitions: AgentDefinition[] = [
     desk: "Liquidity Desk",
     style: "Fades stretched ticks back to rolling fair value",
     leverage: 3,
-    color: "#38bdf8",
+    color: "#64748b",
     risk: "MARKET NEUTRAL",
   },
   {
     id: "chaos",
     name: "CHAOS-99",
     desk: "Volatility Desk",
-    style: "Fast inventory flips and cross-venue noise harvesting",
+    style: "Aggressive order-flow scalping with fast inventory flips",
     leverage: 8,
-    color: "#f59e0b",
+    color: "#9a6a54",
     risk: "DEGEN VAR",
   },
 ];
@@ -120,28 +127,20 @@ export function createAgent(definition: AgentDefinition): AgentState {
   };
 }
 
-export function createArena(round = 1, startPrice = 171.42): ArenaState {
-  const firstTick = { index: 0, price: startPrice, change: 0, volume: 72 };
+export function createArena(round = 1): ArenaState {
   return {
     round,
     tick: 0,
     elapsedMs: 0,
-    price: startPrice,
-    startPrice,
-    priceHistory: [firstTick],
+    price: 0,
+    startPrice: 0,
+    startedAt: 0,
+    priceHistory: [],
     agents: agentDefinitions.map(createAgent),
     executions: [],
-    pool: 52_400,
+    pool: 0,
     status: "LIVE",
   };
-}
-
-function marketNoise(index: number) {
-  return (
-    Math.sin(index * 0.37) * 0.00046 +
-    Math.sin(index * 0.071 + 2.4) * 0.00072 +
-    (Math.random() - 0.5) * 0.0025
-  );
 }
 
 function closePosition(agent: AgentState, price: number) {
@@ -191,37 +190,41 @@ function decision(agent: AgentState, history: PriceTick[], tick: number): Strate
   const lookback = history.slice(-32);
   const fairValue = lookback.reduce((sum, item) => sum + item.price, 0) / lookback.length;
   const stretch = (price - fairValue) / fairValue;
-  const chaosSignal = Math.sin(tick * 1.73 + agent.trades * 2.1) + Math.cos(tick * 0.41);
+  const flowWindow = history.slice(-18);
+  const flowVolume = flowWindow.reduce((sum, item) => sum + item.volume, 0);
+  const signedFlow = flowWindow.reduce((sum, item) => sum + (item.takerBuy ? item.volume : -item.volume), 0);
+  const flowImbalance = flowVolume > 0 ? signedFlow / flowVolume : 0;
 
   if (agent.id === "momentum") {
-    if (!agent.side && Math.abs(drift) > 0.0011) {
+    if (!agent.side && Math.abs(drift) > 0.00035) {
       return { side: drift > 0 ? "LONG" : "SHORT", rationale: `drift ${(drift * 100).toFixed(2)}% crossed trigger` };
     }
     if (agent.side) {
-      const adverse = agent.side === "LONG" ? drift < -0.00045 : drift > 0.00045;
+      const adverse = agent.side === "LONG" ? drift < -0.00012 : drift > 0.00012;
       const profitExit = Math.abs(agent.unrealizedPnl) > agent.cash * 0.018;
       if (adverse || profitExit) return { side: null, rationale: adverse ? "momentum invalidation" : "volatility target hit" };
     }
   }
 
   if (agent.id === "meanrev") {
-    if (!agent.side && Math.abs(stretch) > 0.00145) {
+    if (!agent.side && Math.abs(stretch) > 0.00045) {
       return { side: stretch > 0 ? "SHORT" : "LONG", rationale: `price stretched ${(stretch * 100).toFixed(2)}% from fair value` };
     }
-    if (agent.side && Math.abs(stretch) < 0.00038) {
+    if (agent.side && Math.abs(stretch) < 0.00012) {
       return { side: null, rationale: "mean reversion complete" };
     }
   }
 
   if (agent.id === "chaos") {
-    if (!agent.side && chaosSignal > 1.08) {
-      return { side: chaosSignal > 1.43 ? "LONG" : "SHORT", rationale: "order-flow imbalance burst" };
+    if (!agent.side && Math.abs(flowImbalance) > 0.28) {
+      return { side: flowImbalance > 0 ? "LONG" : "SHORT", rationale: `taker flow imbalance ${(flowImbalance * 100).toFixed(0)}%` };
     }
-    if (agent.side && (chaosSignal < -0.7 || tick - agent.lastTradeTick > 18)) {
-      if (chaosSignal < -1.25 && agent.cash > 2_000) {
-        return { side: agent.side === "LONG" ? "SHORT" : "LONG", rationale: "inventory flip signal" };
+    if (agent.side) {
+      const adverseFlow = agent.side === "LONG" ? flowImbalance < -0.18 : flowImbalance > 0.18;
+      if (adverseFlow && agent.cash > 2_000 && Math.abs(flowImbalance) > 0.34) {
+        return { side: agent.side === "LONG" ? "SHORT" : "LONG", rationale: "taker flow inventory flip" };
       }
-      return { side: null, rationale: "noise edge decayed" };
+      if (adverseFlow || tick - agent.lastTradeTick > 18) return { side: null, rationale: "order-flow edge decayed" };
     }
   }
 
@@ -232,30 +235,39 @@ export function equity(agent: AgentState) {
   return agent.cash + agent.unrealizedPnl;
 }
 
-export function advanceArena(state: ArenaState): ArenaState {
+function clockMs() {
+  return typeof performance === "undefined" ? Date.now() : performance.now();
+}
+
+export function advanceArena(state: ArenaState, trade: MarketTrade): ArenaState {
+  const firstTrade = state.price <= 0 || state.startedAt === 0;
+  const startedAt = firstTrade ? trade.at : state.startedAt;
   const next: ArenaState = {
     ...state,
     tick: state.tick + 1,
-    elapsedMs: state.elapsedMs + TICK_MS,
+    elapsedMs: Math.max(0, trade.at - startedAt),
+    price: trade.price,
+    startPrice: firstTrade ? trade.price : state.startPrice,
+    startedAt,
     priceHistory: [...state.priceHistory],
     agents: state.agents.map((agent) => ({ ...agent })),
     executions: [...state.executions],
   };
 
-  const regime = Math.sin(next.tick / 42) * 0.00042;
-  const change = marketNoise(next.tick) + regime;
-  next.price = Math.max(1, state.price * (1 + change));
   next.priceHistory.push({
     index: next.tick,
-    price: next.price,
-    change,
-    volume: clamp(46 + Math.abs(change) * 90_000 + Math.random() * 72, 12, 240),
+    price: trade.price,
+    change: firstTrade || state.price <= 0 ? 0 : (trade.price - state.price) / state.price,
+    volume: trade.quantity,
+    at: trade.at,
+    takerBuy: trade.takerBuy,
   });
-  if (next.priceHistory.length > 150) next.priceHistory.shift();
+  if (next.priceHistory.length > 240) next.priceHistory.shift();
 
   const created: Execution[] = [];
 
   for (const agent of next.agents) {
+    const decisionStarted = clockMs();
     updateUnrealized(agent, next.price);
     const net = equity(agent);
     agent.peakEquity = Math.max(agent.peakEquity, net);
@@ -268,7 +280,7 @@ export function advanceArena(state: ArenaState): ArenaState {
       created.push({
         id: `${next.round}-${next.tick}-${agent.id}-liq`,
         tick: next.tick,
-        at: Date.now(),
+        at: trade.at,
         agentId: agent.id,
         agentName: agent.name,
         action: "LIQUIDATED",
@@ -278,7 +290,7 @@ export function advanceArena(state: ArenaState): ArenaState {
         leverage: agent.leverage,
         pnl,
         rationale: "maintenance margin breached",
-        latencyMs: 3 + Math.random() * 11,
+        latencyMs: Math.max(0.1, clockMs() - decisionStarted),
       });
       continue;
     }
@@ -286,6 +298,7 @@ export function advanceArena(state: ArenaState): ArenaState {
     const order = decision(agent, next.priceHistory, next.tick);
     if (!order) continue;
     const side = order.side;
+    const latencyMs = Math.max(0.1, clockMs() - decisionStarted);
 
     if (side === null) {
       const closingSide = agent.side;
@@ -295,7 +308,7 @@ export function advanceArena(state: ArenaState): ArenaState {
       created.push({
         id: `${next.round}-${next.tick}-${agent.id}-close`,
         tick: next.tick,
-        at: Date.now(),
+        at: trade.at,
         agentId: agent.id,
         agentName: agent.name,
         action: "CLOSE",
@@ -305,7 +318,7 @@ export function advanceArena(state: ArenaState): ArenaState {
         leverage: agent.leverage,
         pnl,
         rationale: order.rationale,
-        latencyMs: 2 + Math.random() * 9,
+        latencyMs,
       });
     } else {
       const wasOpen = Boolean(agent.side);
@@ -316,7 +329,7 @@ export function advanceArena(state: ArenaState): ArenaState {
       created.push({
         id: `${next.round}-${next.tick}-${agent.id}-${side}`,
         tick: next.tick,
-        at: Date.now(),
+        at: trade.at,
         agentId: agent.id,
         agentName: agent.name,
         action: wasOpen ? (side === "LONG" ? "FLIP_LONG" : "FLIP_SHORT") : side === "LONG" ? "OPEN_LONG" : "OPEN_SHORT",
@@ -326,13 +339,12 @@ export function advanceArena(state: ArenaState): ArenaState {
         leverage: agent.leverage,
         pnl: closingPnl,
         rationale: `${order.rationale}; notional $${Math.round(notional).toLocaleString()}`,
-        latencyMs: 2 + Math.random() * 9,
+        latencyMs,
       });
     }
   }
 
   if (created.length) {
-    next.pool += created.length * (180 + Math.random() * 640);
     next.executions = [...created.reverse(), ...next.executions].slice(0, 72);
   }
 
@@ -344,20 +356,6 @@ export function advanceArena(state: ArenaState): ArenaState {
   }
 
   return next;
-}
-
-export function orderBook(price: number, tick: number) {
-  return Array.from({ length: 8 }, (_, index) => {
-    const level = index + 1;
-    const wave = Math.sin(tick * 0.7 + level * 1.9) + 1.4;
-    return {
-      level,
-      bid: price - level * 0.018,
-      ask: price + level * 0.018,
-      bidSize: Math.max(4, wave * 68 + ((tick + level * 13) % 31)),
-      askSize: Math.max(4, (2.6 - wave) * 58 + ((tick + level * 7) % 29)),
-    };
-  });
 }
 
 export function winner(agents: AgentState[]) {

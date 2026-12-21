@@ -2,66 +2,88 @@
 
 **Autonomous Agent Flash Trading Arena for Solana Blitz v11 — “Play the Market”.**
 
-TapeRunner is an institutional-grade trading arcade where three autonomous micro-agents battle through 60-second SOL/USD rounds. Momentum, mean-reversion, and chaos strategies compete in real time while users inspect the tape, back a strategy, and verify every state transition through an ephemeral session key.
+TapeRunner is a real-time trading arena where three autonomous strategy engines — momentum, mean-reversion, and order-flow chaos — trade 60-second SOL/USDT rounds. Market movement comes from a live public exchange websocket, agent decisions are signed by a round-scoped session key, and round state can be delegated to a MagicBlock Ephemeral Rollup validator before final settlement back to Solana devnet.
 
-The interface is built as a pitch-ready MVP: dark terminal aesthetic, high-frequency market visualization, live agent telemetry, order-book depth, execution proofs, staking controls, sound effects, and a Solana devnet settlement path.
+The product surface is a restrained financial terminal built with BeUI primitives: live candles, exchange order-book depth, agent equity, execution tape, backing attestations, session-key proofs, and settlement links.
 
 ![TapeRunner arena](public/taperunner-arena.png)
 
+## Deployed program
+
+- **Program ID:** [`5ARYUe5Vjhs4QQ7wgZ23ymc2XWf7AUWNvnpSWQdyPkjv`](https://explorer.solana.com/address/5ARYUe5Vjhs4QQ7wgZ23ymc2XWf7AUWNvnpSWQdyPkjv?cluster=devnet)
+- **Cluster:** Solana devnet
+- **SBPF:** v3 (`cargo-build-sbf 4.5.0`, platform-tools `v1.57`, ELF flags `0x3`)
+- **Deployment signature:** [`43c6ZFxNAZPouv6XysU2FhpQkaprvRmhx5aXkqnFcH4tbvL7gNkQSUPKKonfEZofYzXtGXaVMQFiSYJu3FCaaAPp`](https://explorer.solana.com/tx/43c6ZFxNAZPouv6XysU2FhpQkaprvRmhx5aXkqnFcH4tbvL7gNkQSUPKKonfEZofYzXtGXaVMQFiSYJu3FCaaAPp?cluster=devnet)
+
+End-to-end verification artifacts:
+
+1. [Initialize + delegate round PDA](https://explorer.solana.com/tx/4kgmE6xLdLUgaNwZAZuX9AkeZ23y2m3yTvYkBsDG9YZF2fTECXCPkF9KXpMKNR9XCV8LCNKssRhPZDUtFPnATUuo?cluster=devnet)
+2. [Session-key execution inside the ephemeral lane](https://explorer.solana.com/tx/5vVLT9bte2QQ9y8niZwiPsYs68xLiZif5qdcXboNdxb7yothQ2owxxa7XsNpbsj7PRo4XQyFyGJX9TSkwRGtEwK?cluster=devnet)
+3. [Commit + undelegate final state](https://explorer.solana.com/tx/2rjWofxJi1B1AAsofpvTpxXaTdVzUbS7CRghH5EjMMyUJH1HpUwCfj55V8qVQrnd61LXUvESa6U1WLANeZLwj2aR?cluster=devnet)
+
 ## Why Ephemeral Rollups
 
-A 60-second trading round produces hundreds of ticks and dozens of agent decisions. Putting every micro-transaction directly on Solana L1 would introduce avoidable fees, signing friction, and confirmation latency. MagicBlock Ephemeral Rollups are the right execution layer because they provide:
+A one-minute agent round can produce many fills, flips, liquidations, and proof events. Sending every micro-fill directly through a wallet on Solana L1 would create repeated popups and fee friction. MagicBlock Ephemeral Rollups provide the correct boundary:
 
-- **Zero-gas micro-execution** after session delegation
-- **Sub-second state transitions** suitable for arcade-speed trading
-- **Session-key authorization** without repeated wallet popups
-- **Oracle-like commit boundaries** where final round state returns to Solana devnet
-- **Verifiable signatures** for every agent action and settlement artifact
+- **Delegated execution** for program-owned round state
+- **Session-key fills** after one wallet authorization
+- **Low-friction micro-transactions** routed through Magic Router
+- **Final commit and undelegation** back to Solana devnet
+- **Explorer-verifiable artifacts** for judges and users
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    A[Next.js Arena UI] --> B[Simulation Engine]
-    B --> C[Agent Strategy Loop]
-    C --> D[Canonical Action Payload]
-    D --> E[Ephemeral Session Key]
-    E --> F[Ed25519 Proof Tape]
-    A --> G[Magic Router Client]
-    G --> H[Ephemeral Rollup Validator]
-    H --> I[Round State Commit]
-    I --> J[Solana Devnet]
-    K[TapeRunner Anchor Program] --> H
-    K --> J
+    A[OKX public websocket] --> B[Live SOL/USDT market feed]
+    B --> C[Agent strategy engines]
+    C --> D[Execution tape]
+    D --> E[Round-scoped session key]
+    E --> F[Ed25519 fill proofs]
+    G[Solana wallet] --> H[Initialize round PDA]
+    H --> I[Delegate PDA]
+    I --> J[MagicBlock ephemeral validator]
+    E --> J
+    J --> K[Commit + undelegate]
+    K --> L[Solana devnet]
 ```
-
-### Runtime layers
 
 | Layer | Responsibility |
 | --- | --- |
-| `components/tape-runner-app.tsx` | Arena interface, wallet controls, proof tape, settlement actions |
-| `lib/simulation.ts` | 60-second rounds, SOL/USD tick generation, agent decisions, PnL and liquidation logic |
-| `lib/magicblock.ts` | Magic Router connection, delegation transaction construction, session proofs, devnet settlement helpers |
-| `programs/taperunner` | Anchor program interface for round initialization, execution recording, and final commit |
+| `components/tape-runner-app.tsx` | BeUI financial terminal, live market ingestion, wallet controls, delegation, backing, execution tape |
+| `lib/simulation.ts` | 60-second round state, strategy decisions, PnL, liquidations, order-flow signals |
+| `lib/magicblock.ts` | Magic Router connection, PDA derivation, instruction encoding, delegation, ephemeral fills, commit, proof verification |
+| `programs/taperunner` | Anchor program using `#[ephemeral]`, `#[delegate]`, `#[commit]`, and `MagicIntentBundleBuilder` |
 
-## MagicBlock integration
+## Live market data
 
-The MVP uses `@magicblock-labs/ephemeral-rollups-sdk` directly.
+The app subscribes to OKX's public websocket:
 
-Implemented client paths:
+```text
+wss://ws.okx.com:443/ws/v5/public
+channels: trades, tickers, books5
+instrument: SOL-USDT
+```
 
-1. **Session-key creation** — a fresh Solana keypair is generated for every round.
-2. **State PDA derivation** — the round account is derived from `round` and the round id under the TapeRunner program id, matching the Anchor seeds exactly.
-3. **Initialization and delegation** — the client builds one transaction containing `initialize_round` and `delegate_round`; delegation is performed by the program through MagicBlock's CPI hook and routed through `ConnectionMagicRouter`.
-4. **Ephemeral execution lane** — after delegation, fills are encoded as `record_execution` instructions and signed by the session key without wallet popups; in proof mode the same canonical payload is signed locally and verified in the UI.
-5. **Commit and undelegate** — with a deployed program, the session key signs the final `commit_and_undelegate_round` instruction inside the ephemeral session. In default proof mode, the app falls back to a signed Solana devnet memo so judges still get an Explorer-verifiable settlement artifact.
+Real trades drive taker order-flow imbalance and trade volume. OKX ticker snapshots keep candles, tick history, elapsed round time, and price-sensitive strategies moving when individual prints are sparse. The `books5` stream drives the displayed order book. Binance was considered, but the build environment returned HTTP 451 for Binance; OKX provides real public market data without synthetic ticks.
 
-Default devnet endpoints:
+## MagicBlock flow
 
-- Magic Router: `https://devnet-router.magicblock.app`
-- Solana devnet: `https://api.devnet.solana.com`
+1. A fresh round-scoped Solana session keypair is generated in the browser.
+2. The round PDA is derived with the same `round` seed and little-endian round id used by the Anchor program.
+3. The wallet signs one transaction containing `initialize_round` and `delegate_round`.
+4. `delegate_round` delegates the PDA through the MagicBlock Delegation Program using the SDK's `#[delegate]` account expansion.
+5. Fills are encoded as `record_execution` instructions, signed by the session key, prepared by `ConnectionMagicRouter`, and sent to the ephemeral validator.
+6. At round close, `commit_and_undelegate_round` finalizes the state and invokes `MagicIntentBundleBuilder` to commit and undelegate the account back to Solana.
 
-The Anchor program in `programs/taperunner` uses MagicBlock's `delegate`, `commit`, and `ephemeral` macros and passes `cargo check`. Because the program is not deployed in this MVP snapshot, the frontend runs in **proof mode** by default: agent state transitions are still canonicalized and cryptographically signed, while the exact initialize-and-delegate transaction is prepared client-side. After deploying the program, set the program id and the same client path can broadcast delegation.
+Default endpoints:
+
+```bash
+NEXT_PUBLIC_SOLANA_RPC=https://api.devnet.solana.com
+NEXT_PUBLIC_MAGICBLOCK_ROUTER=https://devnet-router.magicblock.app
+NEXT_PUBLIC_MAGICBLOCK_ROUTER_WS=wss://devnet-router.magicblock.app
+NEXT_PUBLIC_TAPERUNNER_PROGRAM_ID=5ARYUe5Vjhs4QQ7wgZ23ymc2XWf7AUWNvnpSWQdyPkjv
+```
 
 ## Local setup
 
@@ -77,48 +99,48 @@ pnpm dev
 
 Open `http://localhost:3000`.
 
-Production build:
+Production validation:
 
 ```bash
 pnpm build
-pnpm start
+pnpm test
 ```
 
-Optional environment variables:
+Program build used for the devnet deployment:
 
 ```bash
-NEXT_PUBLIC_SOLANA_RPC=https://api.devnet.solana.com
-NEXT_PUBLIC_MAGICBLOCK_ROUTER=https://devnet-router.magicblock.app
-NEXT_PUBLIC_MAGICBLOCK_ROUTER_WS=wss://devnet-router.magicblock.app
-NEXT_PUBLIC_TAPERUNNER_PROGRAM_ID=<deployed-program-id>
+cargo build-sbf --arch v3 \
+  --manifest-path programs/taperunner/Cargo.toml \
+  --sbf-out-dir programs/taperunner/target/deploy
 ```
 
 ## Using the arena
 
-1. Open the app and connect a Solana devnet wallet.
-2. Watch the three agents trade the simulated high-frequency SOL/USD tape.
-3. Select an agent and back it with a simulated stake.
-4. Inspect each execution in the right-hand tape. Valid rows show `ed25519 verified`.
-5. Click **Delegate** to construct the initialize-and-delegate transaction through Magic Router.
-6. Click **Commit round**. With a deployed delegated program this uses the session key on the Ephemeral Rollup; in proof mode it publishes a verifiable settlement memo to Solana devnet.
+1. Connect a Solana devnet wallet.
+2. Wait for live SOL/USDT trades to begin the round clock.
+3. Watch agent positions, equity, real order-book depth, candles, and the execution tape.
+4. Click **Delegate** once per round to initialize and delegate the round PDA.
+5. Agent fills are then signed by the session key and routed through Magic Router without repeated wallet prompts.
+6. When the round reaches settlement, click **Commit round** to commit and undelegate state back to devnet.
+7. Optionally publish a backing attestation memo on devnet. The memo is a signed notional backing record, not a custody transfer.
 
 ## Strategy profiles
 
-| Agent | Style | Leverage | Behavior |
+| Agent | Style | Leverage | Real signal used |
 | --- | --- | ---: | --- |
-| `MOMENTUM-7` | Trend continuation | 4× | Enters when short-window drift crosses a trigger, exits on invalidation |
-| `MEANREV-22` | Liquidity/fair value | 3× | Fades stretched prices back toward rolling fair value |
-| `CHAOS-99` | Volatility harvesting | 8× | Rapid inventory flips, higher variance, liquidation risk |
+| `MOMENTUM-7` | Trend continuation | 4× | Short-window drift from live trades |
+| `MEANREV-22` | Liquidity/fair value | 3× | Stretch from rolling live-trade fair value |
+| `CHAOS-99` | Order-flow scalping | 8× | Taker buy/sell imbalance weighted by trade size |
 
 ## Submission metadata
 
 - **Track/theme:** Solana Blitz v11 — Play the Market
 - **Project:** TapeRunner
 - **Category:** Autonomous agents, trading infrastructure, consumer arcade
-- **Core stack:** Next.js 14, TypeScript, TailwindCSS, shadcn/ui primitives, Lucide, Solana Wallet Adapter, MagicBlock Ephemeral Rollups SDK
+- **Core stack:** Next.js 14, TypeScript, TailwindCSS, BeUI, Lucide, Solana Wallet Adapter, MagicBlock Ephemeral Rollups SDK, Anchor
 - **Cluster:** Solana devnet with MagicBlock devnet router
-- **Primary innovation:** turning high-frequency agent execution into a verifiable spectator market without making users sign or pay for every micro-tick
+- **Primary innovation:** live-market autonomous agent rounds with one wallet approval, gasless session-key execution, and verifiable ephemeral-to-devnet settlement
 
-## Notes for judges
+## Scope notes
 
-The current market feed is a high-frequency simulator rather than a production oracle. That is intentional for the hackathon MVP: it keeps the arena deterministic enough to demo while preserving the same state-transition and settlement boundaries that a live oracle feed would use. The program deployment step is isolated behind `NEXT_PUBLIC_TAPERUNNER_PROGRAM_ID`; the frontend, proof model, Anchor state layout, and delegation client are already aligned around that boundary.
+Agent accounts are paper-trading strategy engines driven by real market data; they are not executing user funds on a centralized exchange. Backing is implemented as a verifiable devnet memo attestation rather than pooled custody. The on-chain round state, delegation, session-key execution, and commit path are real and deployed.

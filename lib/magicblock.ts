@@ -25,7 +25,7 @@ export const MAGIC_ROUTER_ENDPOINT =
 export const MAGIC_ROUTER_WS = process.env.NEXT_PUBLIC_MAGICBLOCK_ROUTER_WS ?? "wss://devnet-router.magicblock.app";
 export const SOLANA_DEVNET_ENDPOINT = process.env.NEXT_PUBLIC_SOLANA_RPC ?? "https://api.devnet.solana.com";
 export const TAPERUNNER_PROGRAM_ID = new PublicKey(
-  process.env.NEXT_PUBLIC_TAPERUNNER_PROGRAM_ID ?? "EohfFAAVCDVR1EQVhXgZhL2T2QBGS8xQ5PPi9C2DiBin",
+  process.env.NEXT_PUBLIC_TAPERUNNER_PROGRAM_ID ?? "5ARYUe5Vjhs4QQ7wgZ23ymc2XWf7AUWNvnpSWQdyPkjv",
 );
 export const MEMO_PROGRAM_ID = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 

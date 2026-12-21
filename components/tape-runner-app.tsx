@@ -7,30 +7,45 @@ import {
   Activity,
   BadgeCheck,
   Bot,
-  ChevronRight,
   CircleDollarSign,
   Clock3,
   Coins,
   Cpu,
   ExternalLink,
   Eye,
-  Flame,
   Gauge,
   Landmark,
   Radio,
   ShieldCheck,
-  Siren,
   TrendingDown,
   TrendingUp,
-  Volume2,
-  VolumeX,
   Waves,
   Zap,
 } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  CandlestickChart,
+  CandlestickChartLegend,
+  CandlestickChartPlot,
+  type Candle,
+} from "@/components/charts/candlestick-chart";
+import {
+  OrderBook,
+  OrderBookBalance,
+  OrderBookDepthSummary,
+  OrderBookHeader,
+  type OrderBookLevel,
+  OrderBookSide,
+  OrderBookSpread,
+} from "@/components/charts/order-book";
+import { AnimatedBadge } from "@/components/motion/animated-badge";
+import { AnimatedNumber } from "@/components/motion/animated-number";
+import { Button } from "@/components/motion/button/base";
+import { MagneticButton } from "@/components/motion/button/magnetic";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/motion/card";
+import { MuteToggle } from "@/components/motion/mute-toggle";
+import { Table, type TableColumn } from "@/components/motion/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import {
   buildDelegationTransaction,
   buildEphemeralCommitTransaction,
@@ -49,13 +64,12 @@ import {
   advanceArena,
   createArena,
   equity,
-  orderBook,
   ROUND_MS,
-  TICK_MS,
   winner,
   type AgentId,
   type ArenaState,
   type Execution,
+  type MarketTrade,
 } from "@/lib/simulation";
 import { cn, clamp, formatSigned, formatUsd } from "@/lib/utils";
 
@@ -64,8 +78,14 @@ const WalletMultiButton = dynamic(
   { ssr: false },
 );
 
+const MARKET_STREAM = "wss://ws.okx.com:443/ws/v5/public";
+const CANDLE_MS = 5_000;
+
+const createRoundId = () => Math.floor(100_000_000 + Math.random() * 800_000_000);
+
 const short = (value?: string, left = 5, right = 4) => (value ? `${value.slice(0, left)}…${value.slice(-right)}` : "—");
-const money = (value: number) => formatUsd(value, value > 1000 ? 0 : 2);
+const money = (value: number) => formatUsd(value, Math.abs(value) > 1000 ? 0 : 2);
+const priceFormat = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function useAudio(enabled: boolean) {
   const context = useRef<AudioContext | null>(null);
@@ -77,15 +97,15 @@ function useAudio(enabled: boolean) {
   }, [enabled]);
 
   return useCallback(
-    (frequency = 660, duration = 0.055) => {
+    (frequency = 660, duration = 0.045) => {
       if (!enabled || typeof window === "undefined") return;
       context.current ??= new AudioContext();
       const ctx = context.current;
       const oscillator = ctx.createOscillator();
       const gain = ctx.createGain();
       oscillator.frequency.value = frequency;
-      oscillator.type = "square";
-      gain.gain.setValueAtTime(0.018, ctx.currentTime);
+      oscillator.type = "sine";
+      gain.gain.setValueAtTime(0.012, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
       oscillator.connect(gain);
       gain.connect(ctx.destination);
@@ -96,76 +116,44 @@ function useAudio(enabled: boolean) {
   );
 }
 
-function MarketChart({ arena }: { arena: ArenaState }) {
-  const width = 640;
-  const height = 250;
-  const pad = 18;
-  const prices = arena.priceHistory.map((tick) => tick.price);
-  const min = Math.min(...prices);
-  const max = Math.max(...prices);
-  const span = Math.max(0.01, max - min);
-  const points = arena.priceHistory.map((tick, index) => {
-    const x = pad + (index / Math.max(1, arena.priceHistory.length - 1)) * (width - pad * 2);
-    const y = height - pad - ((tick.price - min) / span) * (height - pad * 2);
-    return [x, y] as const;
-  });
-  const line = points.map(([x, y]) => `${x},${y}`).join(" ");
-  const area = points.length
-    ? `M ${points[0][0]} ${height - pad} L ${points.map(([x, y]) => `${x} ${y}`).join(" L ")} L ${points[points.length - 1][0]} ${height - pad} Z`
-    : "";
-  const positive = arena.price >= arena.startPrice;
+function updateCandles(candles: Candle[], trade: MarketTrade): Candle[] {
+  const bucket = Math.floor(trade.at / CANDLE_MS) * CANDLE_MS;
+  const id = String(bucket);
+  const label = new Date(bucket).toLocaleTimeString("en-US", { hour12: false, minute: "2-digit", second: "2-digit" });
+  const next = [...candles];
+  const last = next[next.length - 1];
 
-  return (
-    <div className="relative overflow-hidden rounded-lg border border-line bg-black/50">
-      <div className="absolute inset-0 grid-noise opacity-40" />
-      <svg viewBox={`0 0 ${width} ${height}`} className="relative h-64 w-full">
-        <defs>
-          <linearGradient id="tape-area" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor={positive ? "#10b981" : "#ef4444"} stopOpacity="0.28" />
-            <stop offset="100%" stopColor={positive ? "#10b981" : "#ef4444"} stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        {[0.25, 0.5, 0.75].map((ratio) => (
-          <line
-            key={ratio}
-            x1={pad}
-            x2={width - pad}
-            y1={height * ratio}
-            y2={height * ratio}
-            stroke="#24282d"
-            strokeDasharray="4 7"
-          />
-        ))}
-        {area && <path d={area} fill="url(#tape-area)" />}
-        <polyline
-          points={line}
-          fill="none"
-          stroke={positive ? "#10b981" : "#ef4444"}
-          strokeWidth="2.4"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-        {points.length > 0 && (
-          <circle
-            cx={points[points.length - 1][0]}
-            cy={points[points.length - 1][1]}
-            r="4"
-            fill={positive ? "#10b981" : "#ef4444"}
-            className="animate-pulse"
-          />
-        )}
-      </svg>
-      <div className="absolute left-3 top-3 font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
-        SOL/USD high-frequency tape
-      </div>
-    </div>
-  );
+  if (last?.id === id) {
+    next[next.length - 1] = {
+      ...last,
+      high: Math.max(last.high, trade.price),
+      low: Math.min(last.low, trade.price),
+      close: trade.price,
+      volume: last.volume + trade.quantity,
+    };
+  } else {
+    next.push({
+      id,
+      label,
+      open: trade.price,
+      high: trade.price,
+      low: trade.price,
+      close: trade.price,
+      volume: trade.quantity,
+    });
+  }
+
+  return next.slice(-90);
 }
 
 function AgentIcon({ id }: { id: AgentId }) {
-  if (id === "momentum") return <TrendingUp className="h-5 w-5" />;
-  if (id === "meanrev") return <Waves className="h-5 w-5" />;
-  return <Zap className="h-5 w-5" />;
+  if (id === "momentum") return <TrendingUp className="h-4 w-4" />;
+  if (id === "meanrev") return <Waves className="h-4 w-4" />;
+  return <Zap className="h-4 w-4" />;
+}
+
+function PanelCard({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <Card size="compact" className={cn("border-slate-200 bg-white shadow-none ring-1 ring-slate-200", className)}>{children}</Card>;
 }
 
 function AgentCard({ agent, hot }: { agent: ArenaState["agents"][number]; hot: boolean }) {
@@ -174,183 +162,246 @@ function AgentCard({ agent, hot }: { agent: ArenaState["agents"][number]; hot: b
   const profitable = pnl >= 0;
 
   return (
-    <div
+    <Card
+      size="compact"
       className={cn(
-        "relative overflow-hidden rounded-xl border bg-black/45 p-4 transition-all duration-300",
-        hot ? "animate-pulseBorder shadow-glow" : "border-line",
-        agent.liquidated && "border-liquidation/70 shadow-danger",
+        "border-slate-200 bg-white shadow-none ring-1 ring-slate-200 transition-colors",
+        hot && "border-primary/60 ring-primary/20",
+        agent.liquidated && "border-destructive/50 ring-destructive/15",
       )}
-      style={{ borderColor: hot ? `${agent.color}88` : undefined }}
     >
-      <div className="absolute inset-x-0 top-0 h-0.5" style={{ background: agent.color }} />
-      <div className="flex items-start justify-between gap-3">
+      <CardHeader>
         <div className="flex items-center gap-3">
-          <div
-            className="flex h-11 w-11 items-center justify-center rounded-lg border font-black"
-            style={{ borderColor: `${agent.color}66`, color: agent.color, background: `${agent.color}10` }}
-          >
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700">
             <AgentIcon id={agent.id} />
           </div>
           <div>
-            <div className="font-mono text-sm font-black tracking-wide text-white">{agent.name}</div>
-            <div className="text-xs text-zinc-500">{agent.desk} · {agent.risk}</div>
+            <CardTitle className="font-sans text-sm font-semibold tracking-tight text-slate-900">{agent.name}</CardTitle>
+            <CardDescription className="text-xs text-slate-500">{agent.desk} · {agent.risk}</CardDescription>
           </div>
         </div>
-        <Badge variant={agent.liquidated ? "destructive" : profitable ? "default" : "secondary"}>
-          {agent.liquidated ? "liquidated" : profitable ? "gain" : "loss"}
-        </Badge>
-      </div>
-
-      <div className="mt-4 grid grid-cols-2 gap-3 font-mono">
-        <div>
-          <div className="text-[10px] uppercase tracking-wider text-zinc-500">Equity</div>
-          <div className={cn("whitespace-nowrap text-base font-black", profitable ? "text-profit" : "text-liquidation")}>{money(net)}</div>
+        <CardAction>
+          <AnimatedBadge size="sm" status={agent.liquidated ? "danger" : profitable ? "success" : "warning"}>
+            {agent.liquidated ? "Liquidated" : profitable ? "Gain" : "Loss"}
+          </AnimatedBadge>
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        <div className="grid grid-cols-2 gap-4 border-t border-slate-100 pt-4 font-mono">
+          <div>
+            <div className="font-sans text-[11px] font-medium uppercase tracking-wide text-slate-500">Equity</div>
+            <div className={cn("mt-1 text-lg font-semibold tabular-nums", profitable ? "text-profit" : "text-liquidation")}>
+              <AnimatedNumber value={net} duration={0.3} format={(value) => money(value)} />
+            </div>
+          </div>
+          <div>
+            <div className="font-sans text-[11px] font-medium uppercase tracking-wide text-slate-500">PnL</div>
+            <div className={cn("mt-1 text-lg font-semibold tabular-nums", profitable ? "text-profit" : "text-liquidation")}>
+              <AnimatedNumber value={pnl} duration={0.3} format={(value) => formatSigned(value)} />
+            </div>
+          </div>
         </div>
-        <div>
-          <div className="text-[10px] uppercase tracking-wider text-zinc-500">PnL</div>
-          <div className={cn("whitespace-nowrap text-base font-black", profitable ? "text-profit" : "text-liquidation")}>{formatSigned(pnl)}</div>
+        <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+            <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Leverage</div>
+            <div className="mt-1 font-mono font-semibold text-slate-900">{agent.leverage}×</div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+            <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Position</div>
+            <div className={cn("mt-1 truncate font-mono font-semibold", agent.side === "LONG" && "text-profit", agent.side === "SHORT" && "text-liquidation", !agent.side && "text-slate-900")}>
+              {agent.side ? `${agent.side} ${agent.position.toFixed(2)} SOL` : "FLAT"}
+            </div>
+          </div>
         </div>
-      </div>
-      <div className="mt-2 flex items-center justify-between font-mono text-[11px] uppercase tracking-wider text-zinc-500">
-        <span>Leverage</span>
-        <span className="font-black text-zinc-100">{agent.leverage}×</span>
-      </div>
-
-      <div className="mt-4 rounded-lg border border-line bg-zinc-950/70 px-3 py-2 font-mono text-xs">
-        <div className="text-[10px] uppercase tracking-wider text-zinc-500">Position</div>
-        <div className={cn("mt-1 whitespace-nowrap font-black", agent.side === "LONG" && "text-profit", agent.side === "SHORT" && "text-liquidation")}>
-          {agent.side ? `${agent.side} ${agent.position.toFixed(2)} SOL` : "FLAT"}
+        <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+          <Cpu className="h-3.5 w-3.5 text-slate-400" />
+          <span className="truncate">{agent.lastDecision.toLowerCase()}</span>
         </div>
-      </div>
-
-      <div className="mt-3 flex items-center gap-2 text-[11px] text-zinc-500">
-        <Cpu className="h-3.5 w-3.5" style={{ color: agent.color }} />
-        <span className="truncate font-mono uppercase tracking-wide">{agent.lastDecision}</span>
-      </div>
-    </div>
-  );
-}
-
-function ExecutionRow({ execution, verified }: { execution: Execution; verified: boolean }) {
-  const positive = execution.action.includes("LONG");
-  const negative = execution.action.includes("SHORT") || execution.action === "LIQUIDATED";
-  const transactionHash = execution.ephemeralTx ?? execution.settlementTx;
-
-  return (
-    <div className="group border-b border-line/70 px-3 py-2 transition-colors hover:bg-zinc-900/70">
-      <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
-        <span className={cn("font-black", positive && "text-profit", negative && "text-liquidation", !positive && !negative && "text-zinc-300")}>
-          {execution.action.replaceAll("_", " ")}
-        </span>
-        <span className="text-zinc-500">{execution.latencyMs.toFixed(1)}ms</span>
-      </div>
-      <div className="mt-1 flex items-center justify-between gap-2">
-        <span className="truncate text-xs text-zinc-300">{execution.agentName}</span>
-        <span className="font-mono text-xs text-zinc-400">${execution.price.toFixed(2)}</span>
-      </div>
-      <div className="mt-1 truncate text-[11px] text-zinc-600">{execution.rationale}</div>
-      <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-[10px]">
-        <span className="flex items-center gap-1 text-zinc-500">
-          {verified ? <ShieldCheck className="h-3 w-3 text-profit" /> : <Siren className="h-3 w-3 text-amber" />}
-          {verified ? "ed25519 verified" : "proof pending"} · {short(execution.proof, 4, 4)}
-        </span>
-        {transactionHash ? (
-          <a className="flex items-center gap-1 text-profit hover:underline" href={explorerTxUrl(transactionHash)} target="_blank">
-            tx <ExternalLink className="h-3 w-3" />
-          </a>
-        ) : (
-          <span className="text-zinc-700">ER proof</span>
-        )}
-      </div>
-    </div>
+      </CardContent>
+    </Card>
   );
 }
 
 export default function TapeRunnerApp() {
   const [arena, setArena] = useState<ArenaState>(() => createArena());
+  const [displayRound, setDisplayRound] = useState(1);
   const [session, setSession] = useState<EphemeralSession | null>(null);
   const [sound, setSound] = useState(false);
   const [selectedAgent, setSelectedAgent] = useState<AgentId>("momentum");
   const [stake, setStake] = useState(250);
   const [backing, setBacking] = useState<Record<AgentId, number>>({ momentum: 0, meanrev: 0, chaos: 0 });
+  const [backingTx, setBackingTx] = useState<string>();
   const [settlementTx, setSettlementTx] = useState<string>();
-  const [opsMessage, setOpsMessage] = useState("Ephemeral proof session initializing");
+  const [opsMessage, setOpsMessage] = useState("Ephemeral session initializing");
   const [opsBusy, setOpsBusy] = useState(false);
+  const [candles, setCandles] = useState<Candle[]>([]);
+  const [depth, setDepth] = useState<{ bids: OrderBookLevel[]; asks: OrderBookLevel[] }>({ bids: [], asks: [] });
+  const [feedConnected, setFeedConnected] = useState(false);
+  const [lastTradeAt, setLastTradeAt] = useState<number>();
   const sessionRef = useRef<EphemeralSession | null>(null);
   const ephemeralDispatches = useRef(new Set<string>());
   const { publicKey, signTransaction, sendTransaction, connected } = useWallet();
   const play = useAudio(sound);
 
   useEffect(() => {
-    const ephemeral = createEphemeralSession(1);
+    const round = createRoundId();
+    setDisplayRound(1);
+    setArena(createArena(round));
+    const ephemeral = createEphemeralSession(round);
     sessionRef.current = ephemeral;
     setSession({ ...ephemeral });
-    setOpsMessage("Session key generated; zero-gas proof lane active");
+    setOpsMessage("Round-scoped session key generated");
   }, []);
 
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      setArena((current) => {
-        if (current.status === "SETTLING") return current;
-        const next = advanceArena(current);
-        const signer = sessionRef.current;
-        if (!signer) return next;
+  const ingestTrade = useCallback((trade: MarketTrade) => {
+    setLastTradeAt(trade.at);
+    setCandles((current) => updateCandles(current, trade));
+    setArena((current) => {
+      if (current.status === "SETTLING") return current;
+      const next = advanceArena(current, trade);
+      const signer = sessionRef.current;
+      if (!signer) return next;
 
-        next.executions = next.executions.map((execution) => {
-          if (execution.proof || current.executions.some((old) => old.id === execution.id)) return execution;
-          const proof = signActionProof(signer, {
-            round: next.round,
-            tick: execution.tick,
-            agent: execution.agentId,
-            action: execution.action,
-            price: execution.price.toFixed(4),
-            size: execution.size.toFixed(6),
-            pnl: execution.pnl.toFixed(4),
-          });
-          return {
-            ...execution,
-            proof: proof.signature,
-            proofPayload: proof.payload,
-            signer: proof.signer,
-          };
+      next.executions = next.executions.map((execution) => {
+        if (execution.proof || current.executions.some((old) => old.id === execution.id)) return execution;
+        const proof = signActionProof(signer, {
+          round: next.round,
+          tick: execution.tick,
+          agent: execution.agentId,
+          action: execution.action,
+          price: execution.price.toFixed(4),
+          size: execution.size.toFixed(6),
+          pnl: execution.pnl.toFixed(4),
         });
-        return next;
+        return {
+          ...execution,
+          proof: proof.signature,
+          proofPayload: proof.payload,
+          signer: proof.signer,
+        };
       });
-    }, TICK_MS);
-
-    return () => window.clearInterval(interval);
+      return next;
+    });
   }, []);
 
   useEffect(() => {
-    if (arena.status !== "SETTLING") return;
-    const timeout = window.setTimeout(() => {
-      setArena((current) => createArena(current.round + 1, current.price));
-      setSettlementTx(undefined);
-      setBacking({ momentum: 0, meanrev: 0, chaos: 0 });
-      setOpsMessage("New round opened; ephemeral session rotated");
-      const rotated = createEphemeralSession(arena.round + 1);
-      sessionRef.current = rotated;
-      setSession({ ...rotated });
-    }, 2_800);
+    let stopped = false;
+    let socket: WebSocket | null = null;
+    let reconnectTimer = 0;
+    let lastIngestedAt = 0;
+
+    const connect = () => {
+      socket = new WebSocket(MARKET_STREAM);
+      socket.onopen = () => {
+        setFeedConnected(true);
+        socket?.send(JSON.stringify({
+          op: "subscribe",
+          args: [
+            { channel: "trades", instId: "SOL-USDT" },
+            { channel: "books5", instId: "SOL-USDT" },
+            { channel: "tickers", instId: "SOL-USDT" },
+          ],
+        }));
+      };
+      socket.onclose = () => {
+        setFeedConnected(false);
+        if (!stopped) reconnectTimer = window.setTimeout(connect, 1_500);
+      };
+      socket.onerror = () => setFeedConnected(false);
+      socket.onmessage = (event) => {
+        try {
+          const message = JSON.parse(event.data as string) as {
+            arg?: { channel?: string };
+            data?: Array<Record<string, unknown>>;
+          };
+          const channel = message.arg?.channel;
+            const frame = message.data?.[0];
+            if (!channel || !frame) return;
+
+          if (channel === "trades") {
+            const trades = (message.data ?? [])
+              .map((item) => ({
+                price: Number(item.px),
+                quantity: Number(item.sz),
+                at: Number(item.ts),
+                takerBuy: item.side === "buy",
+              }))
+              .filter((trade) => Number.isFinite(trade.price) && Number.isFinite(trade.quantity) && Number.isFinite(trade.at))
+              .sort((a, b) => a.at - b.at);
+            for (const trade of trades) {
+              if (trade.at - lastIngestedAt < 40) continue;
+              lastIngestedAt = trade.at;
+              ingestTrade(trade);
+            }
+            return;
+          }
+
+          if (channel === "tickers") {
+            const price = Number(frame.last);
+            const at = Number(frame.ts);
+            if (!Number.isFinite(price) || !Number.isFinite(at) || at - lastIngestedAt < 180) return;
+            lastIngestedAt = at;
+            ingestTrade({ price, quantity: 0, at });
+            return;
+          }
+
+          if (channel === "books5") {
+            const parseLevels = (levels: unknown) =>
+              Array.isArray(levels)
+                ? levels
+                    .map((level) => {
+                      const [price, size] = level as [string, string];
+                      return { price: Number(price), size: Number(size) };
+                    })
+                    .filter((level) => Number.isFinite(level.price) && Number.isFinite(level.size) && level.size > 0)
+                : [];
+            setDepth({
+              bids: parseLevels(frame.bids),
+              asks: parseLevels(frame.asks),
+            });
+          }
+        } catch {
+          // Malformed socket frames are ignored; the stream continues.
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      stopped = true;
+      window.clearTimeout(reconnectTimer);
+      socket?.close();
+    };
+  }, [ingestTrade]);
+
+  const rotateRound = useCallback((round: number) => {
+    setDisplayRound((current) => current + 1);
+    setArena(createArena(round));
+    setSettlementTx(undefined);
+    setBackingTx(undefined);
+    setBacking({ momentum: 0, meanrev: 0, chaos: 0 });
+    ephemeralDispatches.current.clear();
+    const rotated = createEphemeralSession(round);
+    sessionRef.current = rotated;
+    setSession({ ...rotated });
+    setOpsMessage(`Round ${round} session key generated; delegation required`);
+  }, []);
+
+  useEffect(() => {
+    if (arena.status !== "SETTLING" || session?.delegated) return;
+    const timeout = window.setTimeout(() => rotateRound(createRoundId()), 8_000);
     return () => window.clearTimeout(timeout);
-  }, [arena.status, arena.round]);
+  }, [arena.round, arena.status, rotateRound, session?.delegated]);
 
   const newestExecution = arena.executions[0];
   useEffect(() => {
     if (!newestExecution) return;
-    play(newestExecution.action.includes("SHORT") || newestExecution.action === "LIQUIDATED" ? 220 : 740);
+    play(newestExecution.action.includes("SHORT") || newestExecution.action === "LIQUIDATED" ? 260 : 720);
   }, [newestExecution?.id, play]);
 
   useEffect(() => {
     const activeSession = sessionRef.current;
-    if (
-      !newestExecution?.side ||
-      !activeSession?.delegated ||
-      !process.env.NEXT_PUBLIC_TAPERUNNER_PROGRAM_ID ||
-      ephemeralDispatches.current.has(newestExecution.id)
-    ) {
-      return;
-    }
+    if (!newestExecution?.side || !activeSession?.delegated || ephemeralDispatches.current.has(newestExecution.id)) return;
 
     ephemeralDispatches.current.add(newestExecution.id);
     const agentIndex = newestExecution.agentId === "momentum" ? 0 : newestExecution.agentId === "meanrev" ? 1 : 2;
@@ -377,7 +428,7 @@ export default function TapeRunnerApp() {
 
   const verifiedProofs = useMemo(() => {
     const verified = new Set<string>();
-    for (const execution of arena.executions.slice(0, 18)) {
+    for (const execution of arena.executions.slice(0, 24)) {
       if (!execution.proof || !execution.proofPayload || !execution.signer) continue;
       if (
         verifyActionProof({
@@ -394,21 +445,90 @@ export default function TapeRunnerApp() {
   }, [arena.executions]);
 
   const leader = winner(arena.agents);
-  const timeLeft = Math.max(0, ROUND_MS - arena.elapsedMs);
-  const roundProgress = clamp((arena.elapsedMs / ROUND_MS) * 100, 0, 100);
-  const priceChange = ((arena.price - arena.startPrice) / arena.startPrice) * 100;
-  const book = orderBook(arena.price, arena.tick);
+  const timeLeft = arena.startedAt ? Math.max(0, ROUND_MS - arena.elapsedMs) : ROUND_MS;
+  const roundProgress = arena.startedAt ? clamp((arena.elapsedMs / ROUND_MS) * 100, 0, 100) : 0;
+  const priceChange = arena.startPrice ? ((arena.price - arena.startPrice) / arena.startPrice) * 100 : 0;
   const totalBacking = Object.values(backing).reduce((sum, amount) => sum + amount, 0);
 
-  const backAgent = () => {
-    setBacking((current) => ({ ...current, [selectedAgent]: current[selectedAgent] + stake }));
-    setArena((current) => ({ ...current, pool: current.pool + stake }));
+  const executionColumns = useMemo<TableColumn<Execution>[]>(
+    () => [
+      {
+        key: "action",
+        header: "Action",
+        width: "88px",
+        cell: (execution) => (
+          <span className={cn("font-medium", execution.action.includes("LONG") && "text-profit", (execution.action.includes("SHORT") || execution.action === "LIQUIDATED") && "text-liquidation")}>
+            {execution.action.replaceAll("_", " ")}
+          </span>
+        ),
+      },
+      { key: "agentName", header: "Agent", width: "1fr" },
+      {
+        key: "price",
+        header: "Price",
+        align: "right",
+        width: "74px",
+        sortable: true,
+        cell: (execution) => <span className="font-mono tabular-nums">{execution.price.toFixed(2)}</span>,
+      },
+      {
+        key: "proof",
+        header: "Proof",
+        align: "right",
+        width: "68px",
+        cell: (execution) =>
+          execution.ephemeralTx ? (
+            <a href={explorerTxUrl(execution.ephemeralTx)} target="_blank" className="font-mono text-primary hover:underline">
+              {short(execution.ephemeralTx, 4, 4)}
+            </a>
+          ) : (
+            <span className={cn("font-mono", verifiedProofs.has(execution.id) ? "text-profit" : "text-slate-400")}>{short(execution.proof, 3, 3)}</span>
+          ),
+      },
+    ],
+    [verifiedProofs],
+  );
+
+  const publishBacking = async () => {
+    if (!publicKey) {
+      setOpsMessage("Connect a devnet wallet to publish backing");
+      return;
+    }
+
+    setOpsBusy(true);
+    try {
+      const connection = devnetConnection();
+      const blockhash = await connection.getLatestBlockhash("confirmed");
+      const memo = [
+        "TAPERUNNER_BACKING",
+        `round=${arena.round}`,
+        `agent=${selectedAgent}`,
+        `notional_usd=${stake}`,
+        `price=${arena.price.toFixed(4)}`,
+        `session=${session?.sessionPublicKey ?? "uninitialized"}`,
+      ].join("|");
+      const transaction = buildSettlementMemoTransaction(publicKey, memo, blockhash.blockhash);
+      const signature = await sendTransaction(transaction, connection);
+      await connection.confirmTransaction({ signature, ...blockhash }, "confirmed");
+      setBackingTx(signature);
+      setBacking((current) => ({ ...current, [selectedAgent]: current[selectedAgent] + stake }));
+      setArena((current) => ({ ...current, pool: current.pool + stake }));
+      setOpsMessage(`Backing attestation confirmed on devnet: ${short(signature)}`);
+    } catch (error) {
+      setOpsMessage(error instanceof Error ? `Backing failed: ${error.message}` : "Backing failed");
+    } finally {
+      setOpsBusy(false);
+    }
   };
 
   const prepareDelegation = async () => {
     if (!sessionRef.current) return;
     if (!publicKey || !signTransaction) {
-      setOpsMessage("Connect a devnet wallet to prepare live delegation");
+      setOpsMessage("Connect a devnet wallet to delegate round state");
+      return;
+    }
+    if (!arena.price) {
+      setOpsMessage("Waiting for the first live SOL/USDT trade");
       return;
     }
 
@@ -416,20 +536,14 @@ export default function TapeRunnerApp() {
     try {
       const { transaction, router } = await buildDelegationTransaction(publicKey, sessionRef.current, arena.price);
       setSession({ ...sessionRef.current });
-      if (!process.env.NEXT_PUBLIC_TAPERUNNER_PROGRAM_ID) {
-        setOpsMessage(
-          `Initialize and delegate transaction built for ${short(sessionRef.current.stateAccount)}; set NEXT_PUBLIC_TAPERUNNER_PROGRAM_ID after Anchor deployment to broadcast`,
-        );
-        return;
-      }
       const signed = await signTransaction(transaction);
       const signature = await router.sendRawTransaction(signed.serialize());
       await router.confirmTransaction(signature, "confirmed");
       sessionRef.current.delegated = true;
       setSession({ ...sessionRef.current });
-      setOpsMessage(`Delegation confirmed: ${short(signature)}`);
+      setOpsMessage(`Round state delegated to ephemeral validator: ${short(signature)}`);
     } catch (error) {
-      setOpsMessage(error instanceof Error ? `Delegation unavailable: ${error.message}` : "Delegation unavailable");
+      setOpsMessage(error instanceof Error ? `Delegation failed: ${error.message}` : "Delegation failed");
     } finally {
       setOpsBusy(false);
     }
@@ -437,55 +551,29 @@ export default function TapeRunnerApp() {
 
   const settleRound = async () => {
     const activeSession = sessionRef.current;
-    const liveProgram = Boolean(process.env.NEXT_PUBLIC_TAPERUNNER_PROGRAM_ID);
-    if (!activeSession) return;
+    if (!activeSession?.delegated) {
+      setOpsMessage("Delegate the round before committing ephemeral state");
+      return;
+    }
 
     setOpsBusy(true);
     try {
       const winnerIndex = arena.agents.findIndex((agent) => agent.id === leader.id);
-      if (liveProgram && activeSession.delegated) {
-        const stateHash = await sha256Bytes(
-          JSON.stringify({
-            round: arena.round,
-            close: arena.price.toFixed(4),
-            winner: leader.id,
-            equities: arena.agents.map((agent) => [agent.id, equity(agent).toFixed(4)]),
-            proofs: arena.executions.map((execution) => execution.proof).filter(Boolean),
-          }),
-        );
-        const { transaction, router } = await buildEphemeralCommitTransaction(
-          activeSession,
-          arena.price,
-          winnerIndex,
-          stateHash,
-        );
-        const signature = await router.sendRawTransaction(transaction.serialize());
-        await router.confirmTransaction(signature, "confirmed");
-        setSettlementTx(signature);
-        setOpsMessage(`Ephemeral round committed and undelegated: ${short(signature)}`);
-        return;
-      }
-
-      if (!publicKey) {
-        setOpsMessage("Connect a devnet wallet to publish the settlement memo");
-        return;
-      }
-      const connection = devnetConnection();
-      const blockhash = await connection.getLatestBlockhash("confirmed");
-      const memo = [
-        "TAPERUNNER_SETTLEMENT",
-        `round=${arena.round}`,
-        `winner=${leader.id}`,
-        `equity=${equity(leader).toFixed(2)}`,
-        `close=${arena.price.toFixed(4)}`,
-        `session=${session?.sessionPublicKey ?? "uninitialized"}`,
-        `proofs=${verifiedProofs.size}`,
-      ].join("|");
-      const transaction = buildSettlementMemoTransaction(publicKey, memo, blockhash.blockhash);
-      const signature = await sendTransaction(transaction, connection);
-      await connection.confirmTransaction({ signature, ...blockhash }, "confirmed");
+      const stateHash = await sha256Bytes(
+        JSON.stringify({
+          round: arena.round,
+          close: arena.price.toFixed(4),
+          winner: leader.id,
+          equities: arena.agents.map((agent) => [agent.id, equity(agent).toFixed(4)]),
+          proofs: arena.executions.map((execution) => execution.proof).filter(Boolean),
+        }),
+      );
+      const { transaction, router } = await buildEphemeralCommitTransaction(activeSession, arena.price, winnerIndex, stateHash);
+      const signature = await router.sendRawTransaction(transaction.serialize());
+      await router.confirmTransaction(signature, "confirmed");
       setSettlementTx(signature);
-      setOpsMessage(`Settlement memo committed to Solana devnet: ${short(signature)}`);
+      setOpsMessage(`Round committed and undelegated on Solana devnet: ${short(signature)}`);
+      window.setTimeout(() => rotateRound(createRoundId()), 2_000);
     } catch (error) {
       setOpsMessage(error instanceof Error ? `Settlement failed: ${error.message}` : "Settlement failed");
     } finally {
@@ -494,266 +582,294 @@ export default function TapeRunnerApp() {
   };
 
   return (
-    <main className="min-h-screen bg-pit text-zinc-100">
-      <header className="sticky top-0 z-40 border-b border-line bg-black/86 backdrop-blur-xl">
+    <main className="min-h-screen bg-[#fafafa] font-sans text-slate-900">
+      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white">
         <div className="flex h-16 items-center gap-4 px-4 lg:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-profit/40 bg-profit/10 text-profit shadow-glow">
-              <Flame className="h-5 w-5" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-primary">
+              <Activity className="h-4 w-4" />
             </div>
             <div>
-              <div className="font-mono text-base font-black uppercase tracking-[0.22em] text-white">TapeRunner</div>
-              <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-profit">MagicBlock flash arena</div>
+              <div className="text-sm font-semibold tracking-tight text-slate-900">TapeRunner</div>
+              <div className="text-xs text-slate-500">MagicBlock flash trading arena</div>
             </div>
           </div>
 
           <div className="hidden items-center gap-2 md:flex">
-            <Badge variant="secondary">Solana Blitz v11</Badge>
-            <Badge>devnet</Badge>
-            <Badge variant="amber">60s rounds</Badge>
+            <AnimatedBadge size="sm" status="neutral">Solana Blitz v11</AnimatedBadge>
+            <AnimatedBadge size="sm" status="info">Devnet</AnimatedBadge>
+            <AnimatedBadge size="sm" status={feedConnected ? "success" : "warning"} pulse={!feedConnected}>
+              {feedConnected ? "Live OKX WSS" : "Connecting feed"}
+            </AnimatedBadge>
           </div>
 
           <div className="ml-auto flex items-center gap-3">
-            <div className="hidden items-center gap-2 rounded-lg border border-line bg-zinc-950 px-3 py-2 font-mono text-xs lg:flex">
-              <Clock3 className="h-4 w-4 text-profit" />
-              <span className="text-zinc-500">ROUND {arena.round}</span>
-              <span className="w-12 text-right font-black text-white">{(timeLeft / 1000).toFixed(1)}s</span>
+            <div className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs lg:flex">
+              <Clock3 className="h-4 w-4 text-slate-400" />
+              <span className="text-slate-500">Round {displayRound}</span>
+              <span className="w-12 text-right font-mono font-semibold tabular-nums text-slate-900">{(timeLeft / 1000).toFixed(1)}s</span>
             </div>
-            <div className="hidden items-center gap-2 rounded-lg border border-line bg-zinc-950 px-3 py-2 font-mono text-xs md:flex">
-              <CircleDollarSign className="h-4 w-4 text-profit" />
-              <span className="text-zinc-500">POOL</span>
-              <span className="font-black text-white">{money(arena.pool)}</span>
+            <div className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs md:flex">
+              <CircleDollarSign className="h-4 w-4 text-slate-400" />
+              <span className="text-slate-500">Pool</span>
+              <span className="font-mono font-semibold tabular-nums text-slate-900">{money(arena.pool)}</span>
             </div>
-            <Button variant="secondary" size="icon" onClick={() => setSound((value) => !value)} aria-label="Toggle sound effects">
-              {sound ? <Volume2 className="h-4 w-4 text-profit" /> : <VolumeX className="h-4 w-4" />}
-            </Button>
+            <MuteToggle muted={!sound} onMutedChange={(muted) => setSound(!muted)} className="border-slate-200 text-slate-600 hover:bg-slate-100" />
             <WalletMultiButton />
           </div>
         </div>
-        <div className="h-0.5 bg-zinc-900">
-          <div
-            className={cn("h-full transition-[width] duration-200", arena.status === "LIVE" ? "bg-profit" : "bg-liquidation")}
-            style={{ width: `${roundProgress}%` }}
-          />
+        <div className="h-px bg-slate-100">
+          <div className={cn("h-px transition-[width] duration-200", arena.status === "LIVE" ? "bg-primary" : "bg-destructive")} style={{ width: `${roundProgress}%` }} />
         </div>
       </header>
 
-      <div className="grid gap-4 p-4 lg:grid-cols-[330px_minmax(0,1fr)_370px] lg:px-6">
+      <div className="grid gap-4 p-4 lg:grid-cols-[330px_minmax(0,1fr)_430px] lg:px-6">
         <section className="space-y-4">
-          <Card>
+          <PanelCard>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2"><Activity className="h-4 w-4 text-profit" /> Live market</CardTitle>
-              <Badge variant={priceChange >= 0 ? "default" : "destructive"}>{formatSigned(priceChange, 2)}%</Badge>
+              <div>
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Activity className="h-4 w-4 text-primary" /> SOL/USDT market</CardTitle>
+                <CardDescription className="mt-1 text-xs text-slate-500">Real trades and depth from the OKX public websocket</CardDescription>
+              </div>
+              <CardAction>
+                <AnimatedBadge size="sm" status={priceChange >= 0 ? "success" : "danger"}>{formatSigned(priceChange, 2)}%</AnimatedBadge>
+              </CardAction>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="flex items-end justify-between">
+              <div className="flex items-end justify-between border-t border-slate-100 pt-4">
                 <div>
-                  <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">SOL/USD</div>
-                  <div className={cn("terminal-glow font-mono text-4xl font-black", priceChange >= 0 ? "text-profit" : "text-liquidation")}>
-                    ${arena.price.toFixed(2)}
+                  <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Last price</div>
+                  <div className={cn("mt-1 font-mono text-3xl font-semibold tabular-nums tracking-tight", priceChange >= 0 ? "text-profit" : "text-liquidation")}>
+                    {arena.price ? <AnimatedNumber value={arena.price} duration={0.25} format={priceFormat} /> : "—"}
                   </div>
                 </div>
-                <div className="text-right font-mono text-xs text-zinc-500">
-                  <div>TICK {arena.tick}</div>
-                  <div>{TICK_MS}MS GRANULARITY</div>
+                <div className="text-right text-xs text-slate-500">
+                  <div>trades <span className="font-mono tabular-nums text-slate-900">{arena.tick}</span></div>
+                  <div>{lastTradeAt ? new Date(lastTradeAt).toLocaleTimeString("en-US", { hour12: false }) : "waiting"}</div>
                 </div>
               </div>
-              <MarketChart arena={arena} />
+
+              {candles.length > 1 ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <CandlestickChart candles={candles} lastPrice={arena.price || undefined} label="SOL USDT live candles" formatPrice={(value) => value.toFixed(2)}>
+                    <CandlestickChartLegend />
+                    <CandlestickChartPlot height={250} className="mt-3" />
+                  </CandlestickChart>
+                </div>
+              ) : (
+                <div className="flex h-64 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-500">
+                  Waiting for live trades…
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-2 font-mono text-xs">
                 {arena.priceHistory.slice(-6).reverse().map((tick) => (
-                  <div key={`${tick.index}-${tick.price}`} className="flex justify-between rounded border border-line bg-black/40 px-2 py-1.5">
-                    <span className="text-zinc-600">#{tick.index}</span>
-                    <span className={tick.change >= 0 ? "text-profit" : "text-liquidation"}>{tick.price.toFixed(2)}</span>
+                  <div key={`${tick.index}-${tick.at}`} className="flex justify-between rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5">
+                    <span className="text-slate-400">#{tick.index}</span>
+                    <span className={cn("tabular-nums", tick.change >= 0 ? "text-profit" : "text-liquidation")}>{tick.price.toFixed(2)}</span>
                   </div>
                 ))}
               </div>
             </CardContent>
-          </Card>
+          </PanelCard>
 
-          <Card>
+          <PanelCard>
             <CardHeader>
-              <CardTitle>Order book</CardTitle>
-              <Badge variant="secondary">synthetic depth</Badge>
-            </CardHeader>
-            <CardContent className="space-y-1 font-mono text-[11px]">
-              {book.slice().reverse().map((level) => (
-                <div key={`ask-${level.level}`} className="grid grid-cols-3 rounded px-2 py-1 text-liquidation/90 hover:bg-liquidation/5">
-                  <span>{level.ask.toFixed(3)}</span><span className="text-right">{level.askSize.toFixed(1)}</span><span className="text-right text-zinc-600">ASK</span>
-                </div>
-              ))}
-              <div className="my-2 rounded border border-profit/30 bg-profit/10 px-2 py-1.5 text-center font-black text-profit">
-                {arena.price.toFixed(3)} · MID
+              <div>
+                <CardTitle className="text-sm font-semibold text-slate-900">Order book</CardTitle>
+                <CardDescription className="mt-1 text-xs text-slate-500">Live SOL/USDT depth, 100ms snapshots</CardDescription>
               </div>
-              {book.map((level) => (
-                <div key={`bid-${level.level}`} className="grid grid-cols-3 rounded px-2 py-1 text-profit/90 hover:bg-profit/5">
-                  <span>{level.bid.toFixed(3)}</span><span className="text-right">{level.bidSize.toFixed(1)}</span><span className="text-right text-zinc-600">BID</span>
-                </div>
-              ))}
+              <CardAction><AnimatedBadge size="sm" status={depth.bids.length ? "success" : "warning"}>{depth.bids.length ? "Live" : "Waiting"}</AnimatedBadge></CardAction>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white text-xs">
+                <OrderBook bids={depth.bids} asks={depth.asks} levels={7} lastPrice={arena.price || undefined} baseSymbol="SOL" quoteSymbol="USD">
+                  <OrderBookHeader />
+                  <OrderBookSide side="ask" />
+                  <OrderBookSpread />
+                  <OrderBookSide side="bid" />
+                  <OrderBookDepthSummary />
+                  <OrderBookBalance />
+                </OrderBook>
+              </div>
             </CardContent>
-          </Card>
+          </PanelCard>
         </section>
 
         <section className="space-y-4">
-          <Card className="overflow-hidden">
-            <div className="relative border-b border-line bg-black/55 px-4 py-4">
-              <div className="absolute inset-0 grid-noise opacity-30" />
-              <div className="relative flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-[0.25em] text-zinc-500">Autonomous battle arena</div>
-                  <h1 className="mt-1 font-mono text-2xl font-black uppercase tracking-wide text-white">
-                    Round {arena.round} <span className="text-profit">/</span> agent flash trading
-                  </h1>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Badge variant={arena.status === "LIVE" ? "default" : "destructive"} className="px-3 py-1">
-                    <Radio className="mr-1 h-3 w-3" /> {arena.status}
-                  </Badge>
-                  <Badge variant="secondary" className="px-3 py-1"><Gauge className="mr-1 h-3 w-3" /> sub-second execution</Badge>
-                </div>
+          <PanelCard>
+            <CardHeader>
+              <div>
+                <CardTitle className="text-base font-semibold tracking-tight text-slate-900">Round {displayRound} agent arena</CardTitle>
+                <CardDescription className="mt-1 text-xs text-slate-500">Three autonomous strategies reacting to real order flow</CardDescription>
               </div>
-            </div>
-            <CardContent className="grid gap-4 xl:grid-cols-3">
+              <CardAction>
+                <div className="flex items-center gap-2">
+                  <AnimatedBadge size="sm" status={arena.status === "LIVE" ? "success" : "warning"} pulse={arena.status === "LIVE"}>
+                    <Radio className="mr-1 h-3 w-3" /> {arena.status}
+                  </AnimatedBadge>
+                  <AnimatedBadge size="sm" status="neutral"><Gauge className="mr-1 h-3 w-3" /> 60s round</AnimatedBadge>
+                </div>
+              </CardAction>
+            </CardHeader>
+            <CardContent className="grid gap-4 border-t border-slate-100 pt-4 xl:grid-cols-3">
               {arena.agents.map((agent) => (
-                <AgentCard key={agent.id} agent={agent} hot={arena.executions[0]?.agentId === agent.id && arena.tick - arena.executions[0].tick < 3} />
+                <AgentCard key={agent.id} agent={agent} hot={arena.executions[0]?.agentId === agent.id && arena.tick - arena.executions[0].tick < 4} />
               ))}
             </CardContent>
-          </Card>
+          </PanelCard>
 
-          <div className="grid gap-4 xl:grid-cols-[1fr_330px]">
-            <Card>
+          <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
+            <PanelCard>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2"><Landmark className="h-4 w-4 text-profit" /> Leaderboard</CardTitle>
-                <Badge variant="amber">live equity</Badge>
+                <div>
+                  <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Landmark className="h-4 w-4 text-primary" /> Leaderboard</CardTitle>
+                  <CardDescription className="mt-1 text-xs text-slate-500">Ranked by live mark-to-market equity</CardDescription>
+                </div>
+                <CardAction><AnimatedBadge size="sm" status="neutral">Live equity</AnimatedBadge></CardAction>
               </CardHeader>
-              <CardContent className="space-y-3">
+              <CardContent className="space-y-3 border-t border-slate-100 pt-4">
                 {[...arena.agents].sort((a, b) => equity(b) - equity(a)).map((agent, index) => {
                   const net = equity(agent);
                   const width = clamp(((net - 6500) / 4500) * 100, 2, 100);
                   return (
-                    <div key={agent.id} className="rounded-lg border border-line bg-black/35 p-3">
-                      <div className="flex items-center justify-between font-mono text-sm">
-                        <span className="flex items-center gap-2 font-black text-white">
-                          <span className="text-zinc-600">#{index + 1}</span> {agent.name}
+                    <div key={agent.id} className="rounded-xl border border-slate-200 bg-white p-3 ring-1 ring-slate-100">
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="flex items-center gap-2 font-medium text-slate-900">
+                          <span className="font-mono text-xs text-slate-400">#{index + 1}</span> {agent.name}
                         </span>
-                        <span className={net >= 10_000 ? "text-profit" : "text-liquidation"}>{money(net)}</span>
+                        <span className={cn("font-mono font-semibold tabular-nums", net >= 10_000 ? "text-profit" : "text-liquidation")}>{money(net)}</span>
                       </div>
-                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-zinc-900">
+                      <div className="mt-3 h-1 overflow-hidden rounded-full bg-slate-100">
                         <div className="h-full rounded-full transition-all duration-300" style={{ width: `${width}%`, background: agent.color }} />
                       </div>
-                      <div className="mt-2 flex justify-between font-mono text-[10px] uppercase text-zinc-500">
+                      <div className="mt-2 flex justify-between text-[11px] text-slate-500">
                         <span>{agent.trades} trades · {agent.wins} wins</span>
-                        <span>realized {formatSigned(agent.realizedPnl)}</span>
+                        <span className="font-mono tabular-nums">realized {formatSigned(agent.realizedPnl)}</span>
                       </div>
                     </div>
                   );
                 })}
               </CardContent>
-            </Card>
+            </PanelCard>
 
-            <Card>
+            <PanelCard>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2"><Coins className="h-4 w-4 text-profit" /> Back an agent</CardTitle>
-                <Badge variant="secondary">simulated stake</Badge>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-3 gap-2">
-                  {arena.agents.map((agent) => (
-                    <button
-                      key={agent.id}
-                      onClick={() => setSelectedAgent(agent.id)}
-                      className={cn(
-                        "rounded-lg border px-2 py-2 font-mono text-xs font-black transition-all",
-                        selectedAgent === agent.id ? "border-profit bg-profit/10 text-profit" : "border-line bg-black/30 text-zinc-400 hover:border-zinc-600",
-                      )}
-                    >
-                      {agent.id.toUpperCase()}
-                    </button>
-                  ))}
+                <div>
+                  <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Coins className="h-4 w-4 text-primary" /> Back an agent</CardTitle>
+                  <CardDescription className="mt-1 text-xs text-slate-500">Publish a signed devnet backing attestation</CardDescription>
                 </div>
+                <CardAction><AnimatedBadge size="sm" status="info">On-chain memo</AnimatedBadge></CardAction>
+              </CardHeader>
+              <CardContent className="space-y-4 border-t border-slate-100 pt-4">
+                <Tabs value={selectedAgent} onValueChange={(value) => setSelectedAgent(value as AgentId)} variant="segment" className="w-full">
+                  <TabsList className="w-full">
+                    {arena.agents.map((agent) => (
+                      <TabsTrigger key={agent.id} value={agent.id} className="flex-1">{agent.id}</TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
                 <div className="grid grid-cols-4 gap-2">
                   {[100, 250, 500, 1000].map((amount) => (
-                    <Button key={amount} variant={stake === amount ? "default" : "secondary"} size="sm" onClick={() => setStake(amount)}>
+                    <Button key={amount} variant={stake === amount ? "primary" : "secondary"} size="sm" onClick={() => setStake(amount)} className="border-slate-200">
                       ${amount}
                     </Button>
                   ))}
                 </div>
-                <Button className="w-full" onClick={backAgent}>
-                  Back {selectedAgent.toUpperCase()} with {formatUsd(stake, 0)}
-                </Button>
-                <div className="rounded-lg border border-line bg-black/40 p-3 font-mono text-xs">
-                  <div className="flex justify-between"><span className="text-zinc-500">Your backing</span><span>{formatUsd(totalBacking, 0)}</span></div>
-                  <div className="mt-1 flex justify-between"><span className="text-zinc-500">Leader exposure</span><span className="text-profit">{leader.name}</span></div>
-                  <div className="mt-1 flex justify-between"><span className="text-zinc-500">Projected payout</span><span className="text-profit">{formatUsd(totalBacking * 1.74, 0)}</span></div>
+                <MagneticButton className="w-full" onClick={publishBacking} disabled={opsBusy || !connected || !arena.price} strength={0.16}>
+                  Publish {formatUsd(stake, 0)} backing memo
+                </MagneticButton>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <div className="flex justify-between"><span className="text-slate-500">Confirmed backing</span><span className="font-mono tabular-nums text-slate-900">{formatUsd(totalBacking, 0)}</span></div>
+                  <div className="mt-1 flex justify-between"><span className="text-slate-500">Leader exposure</span><span className="font-medium text-slate-900">{leader.name}</span></div>
+                  <div className="mt-1 flex justify-between"><span className="text-slate-500">Wallet</span><span className="font-mono text-slate-900">{publicKey ? short(publicKey.toBase58()) : "not connected"}</span></div>
                 </div>
+                {backingTx && (
+                  <a href={explorerTxUrl(backingTx)} target="_blank" className="flex items-center justify-between rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-primary hover:bg-primary/10">
+                    <span>Backing transaction</span>
+                    <span className="flex items-center gap-1 font-mono">{short(backingTx)} <ExternalLink className="h-3 w-3" /></span>
+                  </a>
+                )}
               </CardContent>
-            </Card>
+            </PanelCard>
           </div>
         </section>
 
         <section className="space-y-4">
-          <Card>
+          <PanelCard>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-profit" /> MagicBlock lane</CardTitle>
-              <Badge variant={session?.delegated ? "default" : "amber"}>{session?.delegated ? "delegated" : "proof mode"}</Badge>
-            </CardHeader>
-            <CardContent className="space-y-3 font-mono text-xs">
-              <div className="rounded-lg border border-line bg-black/40 p-3">
-                <div className="flex justify-between gap-2"><span className="text-zinc-500">SESSION KEY</span><a href={session ? explorerAddressUrl(session.sessionPublicKey) : "#"} target="_blank" className="text-profit hover:underline">{short(session?.sessionPublicKey)}</a></div>
-                <div className="mt-2 flex justify-between gap-2"><span className="text-zinc-500">STATE PDA</span><a href={session ? explorerAddressUrl(session.stateAccount) : "#"} target="_blank" className="text-profit hover:underline">{short(session?.stateAccount)}</a></div>
-                <div className="mt-2 flex justify-between gap-2"><span className="text-zinc-500">ROUTER</span><span className="text-zinc-300">devnet-router</span></div>
-                <div className="mt-2 flex justify-between gap-2"><span className="text-zinc-500">VERIFIED PROOFS</span><span className="text-profit">{verifiedProofs.size}</span></div>
+              <div>
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900"><ShieldCheck className="h-4 w-4 text-primary" /> MagicBlock lane</CardTitle>
+                <CardDescription className="mt-1 text-xs text-slate-500">Session-key delegation, ephemeral fills, base-layer commit</CardDescription>
               </div>
-              <p className="text-[11px] leading-5 text-zinc-500">
-                Each fill is canonicalized and signed by the ephemeral session key. The initialize-and-delegate transaction is built through the Magic Router SDK; the included Anchor program is required before broadcasting the program-owned state account.
+              <CardAction><AnimatedBadge size="sm" status={session?.delegated ? "success" : "warning"}>{session?.delegated ? "Delegated" : "Undelegated"}</AnimatedBadge></CardAction>
+            </CardHeader>
+            <CardContent className="space-y-3 border-t border-slate-100 pt-4 text-xs">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono">
+                <div className="flex justify-between gap-2"><span className="font-sans text-slate-500">Session key</span><a href={session ? explorerAddressUrl(session.sessionPublicKey) : "#"} target="_blank" className="text-primary hover:underline">{short(session?.sessionPublicKey)}</a></div>
+                <div className="mt-2 flex justify-between gap-2"><span className="font-sans text-slate-500">State PDA</span><a href={session ? explorerAddressUrl(session.stateAccount) : "#"} target="_blank" className="text-primary hover:underline">{short(session?.stateAccount)}</a></div>
+                <div className="mt-2 flex justify-between gap-2"><span className="font-sans text-slate-500">Router</span><span className="text-slate-700">devnet-router</span></div>
+                <div className="mt-2 flex justify-between gap-2"><span className="font-sans text-slate-500">Verified proofs</span><span className="text-profit">{verifiedProofs.size}</span></div>
+              </div>
+              <p className="text-xs leading-5 text-slate-500">
+                The wallet signs one initialize-and-delegate transaction per round. Subsequent fills are signed by the round-scoped session key and routed through Magic Router.
               </p>
               <div className="grid grid-cols-2 gap-2">
-                <Button variant="outline" size="sm" disabled={opsBusy} onClick={prepareDelegation}>
+                <Button variant="outline" size="sm" disabled={opsBusy || !connected || !arena.price || session?.delegated} onClick={prepareDelegation} className="border-slate-200">
                   Delegate
                 </Button>
-                <Button size="sm" disabled={opsBusy || !connected} onClick={settleRound}>
+                <Button size="sm" disabled={opsBusy || !session?.delegated || arena.status !== "SETTLING"} onClick={settleRound}>
                   Commit round
                 </Button>
               </div>
-              <div className="rounded-lg border border-amber/30 bg-amber/10 px-3 py-2 text-[11px] leading-5 text-amber">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600">
                 {opsMessage}
               </div>
               {settlementTx && (
-                <a href={explorerTxUrl(settlementTx)} target="_blank" className="flex items-center justify-between rounded-lg border border-profit/40 bg-profit/10 px-3 py-2 text-profit hover:bg-profit/15">
-                  <span>Devnet settlement tx</span>
-                  <span className="flex items-center gap-1">{short(settlementTx)} <ExternalLink className="h-3 w-3" /></span>
+                <a href={explorerTxUrl(settlementTx)} target="_blank" className="flex items-center justify-between rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-primary hover:bg-primary/10">
+                  <span>Ephemeral commit tx</span>
+                  <span className="flex items-center gap-1 font-mono">{short(settlementTx)} <ExternalLink className="h-3 w-3" /></span>
                 </a>
               )}
             </CardContent>
-          </Card>
+          </PanelCard>
 
-          <Card className="overflow-hidden">
+          <PanelCard className="overflow-hidden">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2"><Bot className="h-4 w-4 text-profit" /> Execution tape</CardTitle>
-              <Badge variant="secondary">{arena.executions.length} fills</Badge>
+              <div>
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Bot className="h-4 w-4 text-primary" /> Execution tape</CardTitle>
+                <CardDescription className="mt-1 text-xs text-slate-500">Session-signed fills and ephemeral transaction hashes</CardDescription>
+              </div>
+              <CardAction><AnimatedBadge size="sm" status="neutral">{arena.executions.length} fills</AnimatedBadge></CardAction>
             </CardHeader>
-            <div className="tape-mask max-h-[620px] overflow-y-auto">
-              {arena.executions.length === 0 ? (
-                <div className="p-6 text-center font-mono text-xs text-zinc-600">Waiting for first agent decision…</div>
-              ) : (
-                arena.executions.map((execution) => (
-                  <ExecutionRow key={execution.id} execution={execution} verified={verifiedProofs.has(execution.id)} />
-                ))
-              )}
-            </div>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2"><Eye className="h-4 w-4 text-profit" /> Telemetry</CardTitle>
-              <BadgeCheck className="h-4 w-4 text-profit" />
-            </CardHeader>
-            <CardContent className="space-y-2 font-mono text-[11px] text-zinc-500">
-              <div className="flex items-center gap-2"><ChevronRight className="h-3 w-3 text-profit" /> session keys sign every state transition locally</div>
-              <div className="flex items-center gap-2"><ChevronRight className="h-3 w-3 text-profit" /> Magic Router targets the closest devnet validator</div>
-              <div className="flex items-center gap-2"><ChevronRight className="h-3 w-3 text-profit" /> round summaries commit back as verifiable devnet transactions</div>
-              <div className="flex items-center gap-2"><TrendingDown className="h-3 w-3 text-liquidation" /> liquidations are isolated per agent margin account</div>
+            <CardContent className="border-t border-slate-100 pt-4">
+              <Table
+                data={arena.executions}
+                columns={executionColumns}
+                getRowId={(execution) => execution.id}
+                height={520}
+                rowHeight={46}
+                className="rounded-xl border-slate-200"
+                emptyState={<span className="text-sm text-slate-500">Waiting for agent decisions…</span>}
+              />
             </CardContent>
-          </Card>
+          </PanelCard>
+
+          <PanelCard>
+            <CardHeader>
+              <div>
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Eye className="h-4 w-4 text-primary" /> Telemetry</CardTitle>
+                <CardDescription className="mt-1 text-xs text-slate-500">Execution integrity checks</CardDescription>
+              </div>
+              <CardAction><BadgeCheck className="h-4 w-4 text-primary" /></CardAction>
+            </CardHeader>
+            <CardContent className="space-y-2 border-t border-slate-100 pt-4 text-xs text-slate-600">
+              <div className="flex items-center gap-2"><ShieldCheck className="h-3.5 w-3.5 text-primary" /> ed25519 session proof on every fill</div>
+              <div className="flex items-center gap-2"><ShieldCheck className="h-3.5 w-3.5 text-primary" /> Magic Router targets closest devnet validator</div>
+              <div className="flex items-center gap-2"><ShieldCheck className="h-3.5 w-3.5 text-primary" /> commit and undelegate returns state to devnet</div>
+              <div className="flex items-center gap-2"><TrendingDown className="h-3.5 w-3.5 text-liquidation" /> margin liquidation isolated per agent</div>
+            </CardContent>
+          </PanelCard>
         </section>
       </div>
     </main>

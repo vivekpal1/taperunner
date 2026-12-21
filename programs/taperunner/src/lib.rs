@@ -3,7 +3,7 @@ use ephemeral_rollups_sdk::anchor::{commit, delegate, ephemeral};
 use ephemeral_rollups_sdk::cpi::DelegateConfig;
 use ephemeral_rollups_sdk::ephem::{FoldableIntentBuilder, MagicIntentBundleBuilder};
 
-declare_id!("EohfFAAVCDVR1EQVhXgZhL2T2QBGS8xQ5PPi9C2DiBin");
+declare_id!("5ARYUe5Vjhs4QQ7wgZ23ymc2XWf7AUWNvnpSWQdyPkjv");
 
 pub const ROUND_SEED: &[u8] = b"round";
 
