@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - '@magicblock-labs/ephemeral-rollups-sdk@0.20.2'
