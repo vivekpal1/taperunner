@@ -127,12 +127,12 @@ export function createAgent(definition: AgentDefinition): AgentState {
   };
 }
 
-export function createArena(round = 1): ArenaState {
+export function createArena(round = 1, initialPrice = 0): ArenaState {
   return {
     round,
     tick: 0,
     elapsedMs: 0,
-    price: 0,
+    price: initialPrice,
     startPrice: 0,
     startedAt: 0,
     priceHistory: [],

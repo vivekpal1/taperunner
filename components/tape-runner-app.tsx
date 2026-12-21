@@ -239,6 +239,7 @@ export default function TapeRunnerApp() {
   const [feedConnected, setFeedConnected] = useState(false);
   const [lastTradeAt, setLastTradeAt] = useState<number>();
   const sessionRef = useRef<EphemeralSession | null>(null);
+  const lastPriceRef = useRef(0);
   const ephemeralDispatches = useRef(new Set<string>());
   const { publicKey, signTransaction, sendTransaction, connected } = useWallet();
   const play = useAudio(sound);
@@ -254,6 +255,7 @@ export default function TapeRunnerApp() {
   }, []);
 
   const ingestTrade = useCallback((trade: MarketTrade) => {
+    lastPriceRef.current = trade.price;
     setLastTradeAt(trade.at);
     setCandles((current) => updateCandles(current, trade));
     setArena((current) => {
@@ -376,7 +378,7 @@ export default function TapeRunnerApp() {
 
   const rotateRound = useCallback((round: number) => {
     setDisplayRound((current) => current + 1);
-    setArena(createArena(round));
+    setArena(createArena(round, lastPriceRef.current));
     setSettlementTx(undefined);
     setBackingTx(undefined);
     setBacking({ momentum: 0, meanrev: 0, chaos: 0 });
