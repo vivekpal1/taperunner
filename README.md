@@ -8,6 +8,11 @@ The product surface is a restrained financial terminal built with BeUI primitive
 
 ![TapeRunner arena](public/taperunner-arena.png)
 
+## Live deployment
+
+- **Production:** [taperunner.vivek.cloud](https://taperunner.vivek.cloud)
+- **Cloudflare Pages:** [taperunner.pages.dev](https://taperunner.pages.dev)
+
 ## Deployed program
 
 - **Program ID:** [`5ARYUe5Vjhs4QQ7wgZ23ymc2XWf7AUWNvnpSWQdyPkjv`](https://explorer.solana.com/address/5ARYUe5Vjhs4QQ7wgZ23ymc2XWf7AUWNvnpSWQdyPkjv?cluster=devnet)
@@ -104,6 +109,13 @@ Production validation:
 ```bash
 pnpm build
 pnpm test
+```
+
+Cloudflare Pages uses the static export produced in `out/`:
+
+```bash
+pnpm build
+pnpm dlx wrangler pages deploy out --project-name taperunner --branch main
 ```
 
 Program build used for the devnet deployment:
